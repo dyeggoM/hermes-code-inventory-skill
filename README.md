@@ -104,7 +104,7 @@ assets and link counts. Full workflow and pitfalls in `references/pages.md`.
 ## What the document contains
 
 - one line per symbol, grouped by file: `Lnn`, kind, qualified name, parameters/return, fields or
-  component state, doc-comment/docstring purpose, `→ n` callees, `← n` callers
+  component state, purpose when a doc comment/docstring exists, `→ n` callees, `← n` callers
 - **call graph** and **impact** (reverse edges, highest fan-in first) — read the impact line before
   changing a signature; every listed caller is a file that must change too
 - **HTTP routes** for C# (`[Route]`/`[HttpGet]`), including endpoints inherited from a generic base
@@ -120,7 +120,7 @@ from other modules. Read the index, then one part — never the whole set.
 
 Rules the renderer keeps, by design:
 
-- purposes come from doc comments only — never invented;
+- purposes come from doc comments only, never invented and never requested — a comment-free repo renders blanks by design;
 - impact comes from resolved symbol keys only — never guessed;
 - a symbol that is not indexed is not thereby proven unused (see *Limitations*).
 

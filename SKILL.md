@@ -1,7 +1,7 @@
 ---
 name: code-inventory
 description: "Use when indexing code or static site pages. Call graphs + page maps."
-version: 0.7.0
+version: 0.7.1
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -90,7 +90,7 @@ retried automatically once the analyzer appears.
 from instead of the repository:
 
 - **one line per symbol**, grouped by file: `Lnn`, kind, qualified name, parameters/return,
-  fields or state, doc-comment purpose, `→ n (callees)` and `← n` (callers)
+  fields or state, purpose when the source carries a doc comment, `→ n (callees)` and `← n` (callers)
 - **call graph** and **impact** (reverse edges, highest fan-in first) so a signature change can be
   traced to every caller; module-level and object-scope calls are kept and labelled `<module>`
 - **HTTP routes** from C# attributes, including endpoints inherited from a generic base controller
@@ -128,6 +128,11 @@ working hook — copy it to `.githooks/pre-commit`, `chmod +x`, and
 - **Pass `--no-stamp`**, or the header moves on every run and the commit is never clean.
 - **Use `--diff-filter=ACMRD`** so a deleted or renamed file also triggers the sync that drops its
   rows.
+- **Coexists with the no-comments gate.** This hook lives in `.githooks/pre-commit` with
+  `core.hooksPath` set; the `no-comments` skill's `install-hook` resolves `core.hooksPath` and
+  chains a pre-existing hook as `pre-commit.chained`, so both run in the same commit (inventory
+  refresh first, then the comment gate). If you set `core.hooksPath` *after* installing the
+  no-comments hook, re-run its `install-hook` or its gate is silently bypassed.
 - **Missing skill → warn and `exit 0`.** A clone without the tool must still be able to commit. The
   per-commit escape is `git commit --no-verify`; do not invent a second bypass switch.
 - **Export `DOTNET_ROOT`/`PATH` inside the hook.** SDKs installed with `dotnet-install.sh` are not on
@@ -158,8 +163,12 @@ callers that live in other modules. Read the index, then one part — never the 
 
 Rules the generator follows, keep them if you change it:
 
-- **Never invent a purpose.** Only comments in the source are used — C# `///`, JS `/** */` or `//`,
-  Python PEP 257 docstrings — and a blank stays blank.
+- **Never invent a purpose, and never ask for one.** A purpose is read from a doc comment when the
+  source has one — C# `///`, JS `/** */` or `//`, Python PEP 257 docstrings — and a blank stays
+  blank. The map never requires a comment or docstring: in a comment-free repo (the `no-comments`
+  policy) the purpose column is blank by design. Do not write or keep a comment to fill it; the
+  name, signature, parameters and return type are what the map gives you, and the call graph is
+  what says where it is used.
 - **Never fill an edge.** Impact comes from resolved symbol keys only.
 - **Keep the entry point stable.** `AI_INVENTORY.md` is the document for a small repo and the
   index for a large one; `--split never` forces one file, `--max-chars` decides.

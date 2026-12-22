@@ -601,8 +601,8 @@ def render(root: str, data: dict, title: str | None = None, note: str | None = N
     w("- JS/TS: member calls on unknown receivers, computed access, barrel re-exports and dynamic "
       "`require` stay unresolved. Object-literal methods are indexed; `<script>` blocks only — template "
       "expressions (e.g. `@click=\"fn\"`) are not.")
-    w("- Purposes come from doc comments in the source; blank means the code has none. Do not treat a "
-      "blank purpose as 'unknown' behaviour — read the file.")
+    w("- Purposes come from doc comments in the source; blank means the code has none (a comment-free "
+      "repo renders blanks by design). Do not treat a blank purpose as 'unknown' behaviour — read the file.")
     for warning in dict.fromkeys(data["warnings"]):
         w(f"- analyzer warning: {warning}")
     w("")
@@ -976,7 +976,7 @@ def write_split(root: str, data: dict, out: str, depth: int, stamp: bool = True,
     w.append("")
     w.append(f"- {len(edges) - len(unresolved)} in-project call edges of {len(edges)} call sites; "
              f"the rest are framework/dynamic.")
-    w.append("- Purposes come from doc comments only; blank means none. Absence of a symbol is not proof "
+    w.append("- Purposes come from doc comments only; blank means none (comment-free repo = all blank). Absence of a symbol is not proof "
              "it does not exist (dynamic dispatch, generated code and unsupported languages are not indexed).")
     for warning in dict.fromkeys(data["warnings"]):
         w.append(f"- analyzer warning: {warning}")

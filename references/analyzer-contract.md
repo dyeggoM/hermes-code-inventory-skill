@@ -13,6 +13,15 @@ analyzer owns parsing and symbol resolution. Nothing else is shared.
 One invocation per language per sync. stdout is a single JSON object, nothing else. Non-zero exit
 means the whole language failed; per-file problems go in `diagnostics` instead.
 
+The C# analyzer accepts an optional `--files <manifest>` (one path per line, relative to `--root`
+or absolute) and answers with **JSONL** — one self-contained JSON object per line, each carrying
+the same `declarations` / `calls` / `diagnostics` keys plus `path`. It loads the solution (or the
+`.csproj` covering each file) once and analyzes every manifest file in that single load; a file
+with no containing project still gets its line, with a warning diagnostic and no declarations.
+Without a manifest it analyzes every `.cs` under `--root` (excluding `bin`, `obj`,
+`.code-inventory`). Non-zero exit means the run failed; the coordinator falls back to per-file
+`analyze-file` calls, which stay supported for compatibility.
+
 ```json
 {
   "files": [
@@ -78,6 +87,7 @@ edge. Calls at module top level (outside any function) are attributed to the `<m
   methods; template-only files contribute just the component.
 - Angular: `@Component` / `@Injectable` classes are `class` declarations with their methods; the
   decorator is a `decorator` declaration whose parent is the class.
+- C#: one process per sync (`analyze-project`), JSONL output with `path`; see *Invocation*.
 
 ## Diagnostics
 

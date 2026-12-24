@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, hashlib, json, os, sqlite3, subprocess, sys
+import argparse, hashlib, json, os, sqlite3, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from datetime import datetime, timezone
@@ -117,6 +117,39 @@ def fail_group(c,rid,rels,warnings,msg,hashes,status):
   diag(c,rid,rel,msg);mark(c,rel,status,hashes.get(rel) if status=="unavailable" else None)
 CS_ANALYZER_TIMEOUT_S=int(os.environ.get("CODE_INVENTORY_ANALYZER_TIMEOUT","180"))
 CS_ANALYZER_WORKERS=max(1,int(os.environ.get("CODE_INVENTORY_ANALYZER_WORKERS","4")))
+CS_BATCH_SIZE=max(1,int(os.environ.get("CODE_INVENTORY_ANALYZER_BATCH","500")))
+def cs_parse_jsonl(text):
+ by={}
+ for line in text.splitlines():
+  line=line.strip()
+  if not line: continue
+  try: e=json.loads(line)
+  except Exception as ex:
+   return None,"invalid analyzer JSONL: "+str(ex)
+  rel=e.get("path") if isinstance(e,dict) else None
+  if isinstance(rel,str): by[rel.replace(os.sep,"/")]=e
+ return by,None
+def cs_analyze_batch(dn,analyzer,root,manifest,nfiles):
+ """One analyze-project call for a manifest of files. Returns (entries_by_rel, error): a None
+ entries with a None error means the analyzer has no analyze-project and per-file must take over;
+ a failed run keeps the entries it already emitted so the per-file fallback only covers the rest."""
+ timeout=max(CS_ANALYZER_TIMEOUT_S,20*nfiles)
+ try:
+  p=subprocess.run([dn,str(analyzer),"analyze-project","--root",str(root),"--files",str(manifest)],
+                   capture_output=True,text=True,timeout=timeout)
+ except subprocess.TimeoutExpired:
+  return None,"batch analyzer timed out after "+str(timeout)+"s ("+str(nfiles)+" files)"
+ except OSError as e:
+  return None,"batch analyzer could not start: "+str(e)
+ if p.returncode==2:
+  print("  cs: analyzer has no analyze-project (exit 2); falling back to per-file",file=sys.stderr,flush=True)
+  return None,None
+ if p.returncode:
+  err="batch analyzer exited "+str(p.returncode)+": "+((p.stderr or "").strip() or "no stderr")[:300]
+  by,jerr=cs_parse_jsonl(p.stdout)
+  if jerr is not None or not by: return None,err
+  return by,err+"; keeping "+str(len(by))+" emitted file(s)"
+ return cs_parse_jsonl(p.stdout)
 def cs_analyze_one(dn,analyzer,root,rel):
  """One analyzer call, bounded. Returns (rel,data,error): a hung analyzer must not hang the sync."""
  try:
@@ -133,7 +166,7 @@ def cs_analyze_one(dn,analyzer,root,rel):
  except Exception as e:
   return rel,None,"invalid analyzer JSON: "+str(e)
 def run_cs(c,rid,root,rels,hashes,warnings,dn,analyzer):
- pending=[];total=len(rels)
+ pending=[]
  for rel in rels:
   fnode=fnode_for(c,rel)
   if fnode is None: warnings.append(rel+": file node missing; skipped");continue
@@ -145,25 +178,50 @@ def run_cs(c,rid,root,rels,hashes,warnings,dn,analyzer):
    diag(c,rid,rel,warnings[-1]);mark(c,rel,"unavailable",hashes[rel]);continue
   pending.append((rel,fnode))
  if not pending: return
- # The analyzer is one .NET process per file, a second or more each: run a few at once and say
- # where we are, because a silent quarter of an hour reads as a hang and gets killed.
- done=0;step=max(1,len(pending)//10)
- print("  cs: analyzing "+str(len(pending))+" file(s) with "+str(CS_ANALYZER_WORKERS)+" worker(s)",file=sys.stderr,flush=True)
- with ThreadPoolExecutor(max_workers=CS_ANALYZER_WORKERS) as pool:
-  futures=[pool.submit(cs_analyze_one,dn,analyzer,root,rel) for rel,_ in pending]
-  fnodes=dict((rel,fnode) for rel,fnode in pending)
-  for fut in futures:
-   rel,data,error=fut.result();done+=1
-   if error:
-    warnings.append(rel+": "+error);diag(c,rid,rel,warnings[-1])
-    mark(c,rel,"failed" if "timed out" not in error and "could not start" not in error else "unavailable",hashes.get(rel))
-   else:
-    try:
-     with c: apply_file(c,rid,rel,fnodes[rel],data);mark(c,rel,SEM_OK,hashes[rel])
-    except Exception as e:
-     warnings.append(rel+": apply failed, previous rows kept: "+str(e));diag(c,rid,rel,warnings[-1]);mark(c,rel,"failed",hashes.get(rel))
-   if done%step==0 or done==len(pending):
-    print("  cs: "+str(done)+"/"+str(len(pending)),file=sys.stderr,flush=True)
+ total=len(pending);step=max(1,total//10);fnodes=dict(pending);done=0
+ def tick():
+  nonlocal done;done+=1
+  if done%step==0 or done==total:
+   print("  cs: "+str(done)+"/"+str(total),file=sys.stderr,flush=True)
+ def apply_ok(rel,data):
+  try:
+   with c: apply_file(c,rid,rel,fnodes[rel],data);mark(c,rel,SEM_OK,hashes[rel])
+  except Exception as e:
+   warnings.append(rel+": apply failed, previous rows kept: "+str(e));diag(c,rid,rel,warnings[-1]);mark(c,rel,"failed",hashes.get(rel))
+ def per_file(items):
+  if not items: return
+  print("  cs: analyzing "+str(len(items))+" file(s) with "+str(CS_ANALYZER_WORKERS)+" worker(s)",file=sys.stderr,flush=True)
+  with ThreadPoolExecutor(max_workers=CS_ANALYZER_WORKERS) as pool:
+   futures=[pool.submit(cs_analyze_one,dn,analyzer,root,rel) for rel,_ in items]
+   for fut in futures:
+    rel,data,error=fut.result();tick()
+    if error:
+     warnings.append(rel+": "+error);diag(c,rid,rel,warnings[-1])
+     mark(c,rel,"failed" if "timed out" not in error and "could not start" not in error else "unavailable",hashes.get(rel))
+    else: apply_ok(rel,data)
+ # Batch first: one process loads the solution once and analyzes every pending file, instead
+ # of paying a Roslyn build host per file. A chunk that fails whole (unsupported analyzer,
+ # timeout, crash) falls back to the per-file path without losing what the batch already emitted.
+ print("  cs: analyzing "+str(total)+" file(s) in one process (analyze-project)",file=sys.stderr,flush=True)
+ manifest=None;leftover=[]
+ try:
+  fd,manifest=tempfile.mkstemp(prefix="cs-manifest-",suffix=".txt");os.close(fd)
+  for i in range(0,len(pending),CS_BATCH_SIZE):
+   batch=pending[i:i+CS_BATCH_SIZE]
+   with open(manifest,"w",encoding="utf-8") as f:
+    for rel,_ in batch:f.write(rel+"\n")
+   entries,error=cs_analyze_batch(dn,analyzer,root,manifest,len(batch))
+   if entries is None and error is None: leftover.extend(batch);continue
+   if error is not None:
+    warnings.append("batch analyze-project failed, falling back to per-file: "+error)
+   for rel,_ in batch:
+    if entries is not None and rel in entries: apply_ok(rel,entries[rel]);tick()
+    else: leftover.append((rel,fnodes[rel]))
+ finally:
+  if manifest:
+   try: os.unlink(manifest)
+   except OSError: pass
+ per_file(leftover)
 def run_project(c,rid,root,lang,rels,hashes,warnings):
  argv=analyzer_cmd(lang,root)
  if argv is None:

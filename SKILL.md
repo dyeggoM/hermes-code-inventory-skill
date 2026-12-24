@@ -1,7 +1,7 @@
 ---
 name: code-inventory
 description: "Use when indexing code or static site pages. Call graphs + page maps."
-version: 0.7.1
+version: 0.7.2
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -206,7 +206,11 @@ survive a rescan.
   `zero metadata references` warning. Install the matching SDK and `sync --full` rather than
   interpreting that as "the code has no calls".
 - JS/TS: Node 18+ and `npm install --prefix analyzers/js`. Without it those files stay `unavailable`
-  with a clear warning rather than silently indexing nothing.
+  with a clear warning rather than silently indexing nothing. Re-run that `npm install` after any
+  update of the skill: the install step replaces the skill files and `analyzers/js/node_modules` does
+  not come with them, so the next `sync` reports `analyzer_status: partial` with
+  `Cannot find module '@babel/parser'` and lists the JS files under `files_without_semantics`. The
+  retry is automatic once the module is back — `sync` again and check `analyzer_status: ok`.
 
 ## Reusing an index from an earlier session
 

@@ -73,7 +73,9 @@ Si la página se genera, se edita la plantilla y se re-sincroniza, nunca el HTML
      The project keeps its own copy of the DLL: after rebuilding, re-copy and `sync --lang cs --full`
      once, or it silently re-indexes with the previous analyzer.
    - *Python* — nothing to install; `analyzers/python/python_analyzer.py` runs on the stdlib.
-   - *JS/TS/Vue* — one-time `npm install --prefix analyzers/js` (pulls `@babel/parser`, a few MB).
+   - *JS/TS/Vue* — `npm ci --prefix analyzers/js` (pulls `@babel/parser`, a few MB). The
+     coordinator runs this automatically the first time the dependency is missing; run it by hand
+     only if there is no `npm` or no network (see *Prerequisites*).
 3. `python3 scripts/inventory.py sync --root /path/to/project` (add `--lang cs|py|js` to limit)
 4. Query: `status`, `search --query X [--lang]`, `callers --symbol K`, `callees --symbol K`,
    `verify`, `export --output inventory.json`.
@@ -205,12 +207,14 @@ survive a rescan.
   still appear, but every call into the framework stays unresolved and the analyzer records a
   `zero metadata references` warning. Install the matching SDK and `sync --full` rather than
   interpreting that as "the code has no calls".
-- JS/TS: Node 18+ and `npm install --prefix analyzers/js`. Without it those files stay `unavailable`
-  with a clear warning rather than silently indexing nothing. Re-run that `npm install` after any
-  update of the skill: the install step replaces the skill files and `analyzers/js/node_modules` does
-  not come with them, so the next `sync` reports `analyzer_status: partial` with
-  `Cannot find module '@babel/parser'` and lists the JS files under `files_without_semantics`. The
-  retry is automatic once the module is back — `sync` again and check `analyzer_status: ok`.
+- JS/TS: Node 18+ and `@babel/parser` in `analyzers/js/node_modules`. The coordinator preflight
+  installs it automatically on the first `sync` when missing, with `npm ci --prefix analyzers/js`
+  (`npm install --prefix analyzers/js` if there is no lockfile) and a timeout. If `npm` is absent or
+  the install fails (no network), those files stay `unavailable` and the warning names the exact
+  command: `js: analyzer dependencies missing (@babel/parser); run: npm ci --prefix
+  <skill>/analyzers/js`. Run that command once, then `sync` again — the retry is automatic and
+  `analyzer_status` returns to `ok`. After any update of the skill, `analyzers/js/node_modules` is
+  replaced with the skill files, so the next `sync` reinstalls it by the same preflight.
 
 ## Reusing an index from an earlier session
 

@@ -119,7 +119,7 @@ working hook — copy it to `.githooks/pre-commit`, `chmod +x`, and
 
 - **Scope the sync to the staged languages** (`*.py` → the Python root, `*.cs` → each C# root,
   `*.ts/*.tsx/*.js/*.vue` → the JS root). Syncing everything on every commit pays the Roslyn cost
-  (~5 s per file) for a docs edit. The shipped template derives the touched set from the extensions
+  (~40 s cold, one solution load) for a docs edit. The shipped template derives the touched set from the extensions
   in the staged diff, so adding a language to `ROOTS` is enough — there is no second list to keep in
   sync.
 - **`git add` the rendered file.** A hook that regenerates without staging leaves the refresh out of
@@ -234,8 +234,9 @@ Git is never modified. `sync --full` re-analyzes everything; `--lang` scopes one
 
 - *Python and JS/TS*: the analyzer runs **once per language per sync** and resolves the whole
   project in one pass, so hundreds of files take seconds.
-- *C#*: the Roslyn analyzer opens the project **per file**, ~5 s each. A 200-file solution is
-  15-20 minutes on first sync; incremental syncs only pay for what changed. Say so before starting.
+- *C#*: the Roslyn analyzer loads the solution **once per sync** and analyzes every pending file
+  in that process — a 105-file solution takes ~40 s cold (the old per-file path took ~6 min);
+  incremental syncs only pay for what changed.
 
 ## Descriptions
 

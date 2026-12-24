@@ -20,30 +20,80 @@ STUB = textwrap.dedent('''\
     #!/usr/bin/env python3
     import json, os, sys
     args = sys.argv[1:]
+    if os.environ.get("FAKE_DOTNET_LOG"):
+        mode = ("analyze-project" if "analyze-project" in args
+                else "analyze-file" if "analyze-file" in args else "?")
+        with open(os.environ["FAKE_DOTNET_LOG"], "a") as log:
+            log.write(mode + "\\n")
     if os.environ.get("FAKE_DOTNET_FAIL"):
         sys.stderr.write("stub analyzer failure\\n")
         sys.exit(3)
+
+    def entry(root, rel):
+        f = rel if os.path.isabs(rel) else os.path.join(root, rel)
+        stem = os.path.basename(f).rsplit(".", 1)[0]
+        key = "M:Stub.%s.Run()" % stem
+        decls = [
+            {"kind": "type", "name": stem, "symbol_key": "T:Stub.%s" % stem,
+             "parent_symbol_key": None, "signature": stem, "line": 1},
+            {"kind": "method", "name": "Run", "symbol_key": key,
+             "parent_symbol_key": "T:Stub.%s" % stem,
+             "signature": "void %s.Run()" % stem, "line": 2},
+        ]
+        calls = []
+        try:
+            src = open(f, encoding="utf-8").read()
+        except OSError:
+            src = ""
+        if "Callee()" in src:
+            calls.append({"caller_symbol_key": key, "callee_symbol_key": "M:Stub.Callee.Run()",
+                          "callee_name": "void Callee.Run()", "line": 3, "external": 0})
+        rel_out = os.path.relpath(f, root).replace(os.sep, "/")
+        return {"path": rel_out, "declarations": decls, "calls": calls, "diagnostics": []}
+
+    def discover(root):
+        out = []
+        for base, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in (".git", "bin", "obj", ".code-inventory")]
+            for n in names:
+                if n.endswith(".cs"):
+                    out.append(os.path.relpath(os.path.join(base, n), root))
+        return sorted(out)
+
+    if "analyze-project" in args:
+        if os.environ.get("FAKE_DOTNET_BATCH_FAIL"):
+            sys.stderr.write("stub batch failure\\n")
+            sys.exit(4)
+        root = args[args.index("--root") + 1]
+        if "--files" in args:
+            m = args[args.index("--files") + 1]
+            if not os.path.exists(m):
+                sys.stderr.write("manifest not found\\n")
+                sys.exit(2)
+            rels = [l.strip() for l in open(m) if l.strip()]
+        else:
+            rels = discover(root)
+        if os.environ.get("FAKE_DOTNET_BATCH_PARTIAL"):
+            rels = rels[:-1]
+            sys.stderr.write("stub batch partial failure\\n")
+            for rel in rels:
+                print(json.dumps(entry(root, rel)))
+            sys.exit(4)
+        if os.environ.get("FAKE_DOTNET_BATCH_GARBAGE"):
+            print("not json at all\\n")
+            sys.exit(0)
+        for rel in rels:
+            print(json.dumps(entry(root, rel)))
+        sys.exit(0)
+
     if "--file" not in args:
+        sys.stderr.write("usage\\n")
         sys.exit(2)
     f = args[args.index("--file") + 1]
-    stem = os.path.basename(f).rsplit(".", 1)[0]
-    key = "M:Stub.%s.Run()" % stem
-    decls = [
-        {"kind": "type", "name": stem, "symbol_key": "T:Stub.%s" % stem,
-         "parent_symbol_key": None, "signature": stem, "line": 1},
-        {"kind": "method", "name": "Run", "symbol_key": key,
-         "parent_symbol_key": "T:Stub.%s" % stem,
-         "signature": "void %s.Run()" % stem, "line": 2},
-    ]
-    calls = []
-    try:
-        src = open(f, encoding="utf-8").read()
-    except OSError:
-        src = ""
-    if "Callee()" in src:
-        calls.append({"caller_symbol_key": key, "callee_symbol_key": "M:Stub.Callee.Run()",
-                      "callee_name": "void Callee.Run()", "line": 3, "external": 0})
-    print(json.dumps({"declarations": decls, "calls": calls, "diagnostics": []}))
+    root = args[args.index("--root") + 1]
+    e = entry(root, f)
+    e.pop("path")
+    print(json.dumps(e))
 ''')
 
 

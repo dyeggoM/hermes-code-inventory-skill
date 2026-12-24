@@ -58,11 +58,14 @@ the project's TFM (declarations still index, but every call stays unresolved —
 python3 scripts/inventory.py init --root /path/to/project
 python3 scripts/inventory.py sync --root /path/to/project          # --lang cs|py|js to limit
 
-The C# analyzer loads the project once per file through Roslyn's build host — roughly ten seconds a
-file — so a full sync of a hundred files takes minutes, not seconds. It reports progress on stderr
-(`cs: 40/105`) and bounds every call, so a stuck analyzer fails that file instead of wedging the sync.
-Two knobs: `CODE_INVENTORY_ANALYZER_WORKERS` (default 4) and `CODE_INVENTORY_ANALYZER_TIMEOUT` (seconds,
-default 180).
+The C# analyzer loads the solution once per sync (`analyze-project`) and analyzes every pending
+file in that single process, so a full sync of a hundred files takes seconds, not minutes (105
+files: ~40 s). It reports progress on stderr (`cs: 40/105`). If the batch fails — an analyzer
+without `analyze-project`, a timeout or a crash — the sync falls back to one `analyze-file`
+process per file for what is missing, so a stuck analyzer fails that file instead of wedging the
+sync. Knobs: `CODE_INVENTORY_ANALYZER_BATCH` (files per manifest, default 500),
+`CODE_INVENTORY_ANALYZER_WORKERS` (default 4, used by the fallback) and
+`CODE_INVENTORY_ANALYZER_TIMEOUT` (seconds, default 180; a batch gets at least 20 s per file).
 python3 scripts/inventory.py verify --root /path/to/project
 
 # 2. read it
@@ -130,7 +133,7 @@ Rules the renderer keeps, by design:
 scripts/inventory.py             coordinator: discovery, hashing, SQLite, hierarchy, incremental sync
 scripts/ai_inventory.py          renderer: Markdown + JSON, routes, impact, context packs, splitting
 
-analyzers/csharp/Program.cs      C# analyzer (Roslyn/MSBuild, one project load per file)
+analyzers/csharp/Program.cs      C# analyzer (Roslyn/MSBuild, one solution load per sync, JSONL)
 analyzers/python/python_analyzer.py   Python analyzer (stdlib ast, project-wide)
 analyzers/js/analyze.js          JS/TS/Vue analyzer (Babel, project-wide)
 
@@ -164,8 +167,9 @@ non-external edges pointing at symbols that no longer exist.
 ## Cost
 
 - Python and JS/TS: one pass per sync — hundreds of files in seconds.
-- C#: the analyzer opens the project **per file**, ~5 s each. A 12-file project takes ~75 s cold;
-  incremental syncs only pay for what changed. A 200-file solution is 15–20 minutes on first sync.
+- C#: one process per sync — the solution loads once and every pending file is analyzed in it.
+  A 105-file solution syncs in ~40 s cold (it was ~6 min with the per-file path). Incremental
+  syncs only pay for what changed.
 - Rendering ~1,200 symbols into a document takes about a second.
 
 ## Limitations

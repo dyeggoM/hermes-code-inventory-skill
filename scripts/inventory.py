@@ -115,6 +115,31 @@ def fail_group(c,rid,rels,warnings,msg,hashes,status):
  warnings.append(msg)
  for rel in rels:
   diag(c,rid,rel,msg);mark(c,rel,status,hashes.get(rel) if status=="unavailable" else None)
+JS_DEPS_NOTICE="js: analyzer dependencies installed (@babel/parser)"
+JS_DEPS_TIMEOUT_S=int(os.environ.get("CODE_INVENTORY_NPM_TIMEOUT","120"))
+def ensure_js_deps(skill):
+ """Install @babel/parser once when missing. Returns (ok, message, installed)."""
+ js_dir=skill/"analyzers/js"
+ parser=js_dir/"node_modules/@babel/parser"
+ if parser.exists(): return True,None,False
+ sub="ci" if (js_dir/"package-lock.json").exists() else "install"
+ display="npm "+sub+" --prefix "+str(js_dir)
+ missing="js: analyzer dependencies missing (@babel/parser); run: "+display
+ npm=which_tool("npm")
+ if not npm:
+  return False,missing+"; npm not found on PATH",False
+ try:
+  p=subprocess.run([npm,sub,"--prefix",str(js_dir)],capture_output=True,text=True,
+                   timeout=JS_DEPS_TIMEOUT_S)
+ except subprocess.TimeoutExpired:
+  return False,missing+"; install timed out after "+str(JS_DEPS_TIMEOUT_S)+"s",False
+ except OSError as e:
+  return False,missing+"; install could not start: "+str(e),False
+ if p.returncode or not parser.exists():
+  detail=((p.stderr or p.stdout or "").strip() or "no output")[:200]
+  return False,missing+"; install failed (exit "+str(p.returncode)+"): "+detail,False
+ warnings_msg=JS_DEPS_NOTICE+" via npm "+sub+"; continuing sync"
+ return True,warnings_msg,True
 CS_ANALYZER_TIMEOUT_S=int(os.environ.get("CODE_INVENTORY_ANALYZER_TIMEOUT","180"))
 CS_ANALYZER_WORKERS=max(1,int(os.environ.get("CODE_INVENTORY_ANALYZER_WORKERS","4")))
 CS_BATCH_SIZE=max(1,int(os.environ.get("CODE_INVENTORY_ANALYZER_BATCH","500")))
@@ -226,6 +251,11 @@ def run_project(c,rid,root,lang,rels,hashes,warnings):
  argv=analyzer_cmd(lang,root)
  if argv is None:
   fail_group(c,rid,rels,warnings,lang+": no analyzer available (see references/analyzer-contract.md)",hashes,"unavailable");return False
+ if lang=="js":
+  ok,msg,installed=ensure_js_deps(Path(__file__).resolve().parents[1])
+  if not ok:
+   fail_group(c,rid,rels,warnings,msg,hashes,"unavailable");return False
+  if installed: warnings.append(msg)
  p=subprocess.run(argv,capture_output=True,text=True)
  if p.returncode:
   fail_group(c,rid,rels,warnings,lang+": analyzer exited "+str(p.returncode)+": "+(p.stderr.strip() or "no stderr")[:300],hashes,"failed");return True
@@ -285,7 +315,7 @@ def sync(a):
  with c: cleanup_calls(c)
  if not groups: status="ok"
  elif not attempted: status="unavailable"
- else: status="partial" if warnings else "ok"
+ else: status="partial" if any(not w.startswith(JS_DEPS_NOTICE) for w in warnings) else "ok"
  c.execute("UPDATE sync_runs SET analyzer_status=? WHERE id=?",(status,rid));c.commit()
  print(json.dumps(dict(root=str(root),git_head=head,working_tree_dirty=dirty,discovered_files=len(allf),changed_files=len(changed),retried_files=len(retried),deleted_files=len(deleted),languages=sorted(groups),analyzer_status=status,warnings=warnings),indent=2))
 def _sym_line(c,sym):

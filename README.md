@@ -243,6 +243,12 @@ without deleting files the target never had.
 your agent's skills directory, or just call the scripts directly as shown above. The scripts are
 plain CLI tools with no framework dependency.
 
+## Credits
+
+- [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) — the `SKILL.md` format
+  and frontmatter conventions this skill follows.
+- Nothing external: the indexer, analyzers, renderer and tests are original work in this repository.
+
 ## License
 
 MIT — see `LICENSE`.

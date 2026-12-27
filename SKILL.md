@@ -1,7 +1,7 @@
 ---
 name: code-inventory
-description: "Use when indexing code or static site pages. Call graphs + page maps."
-version: 0.7.2
+description: "Index code and static pages: call graphs and page maps."
+version: 0.7.3
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
